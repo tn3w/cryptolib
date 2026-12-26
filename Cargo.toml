@@ -10,13 +10,13 @@ keywords = ["cryptography", "encryption", "post-quantum", "password", "signature
 categories = ["cryptography"]
 
 [dependencies]
-argon2 = "0.5.3"
+argon2 = "0.6.0"
 pqcrypto-mldsa = "0.1.2"
 pqcrypto-mlkem = "0.1.1"
 pqcrypto-traits = "0.3.5"
-rand = "0.8.5"
+rand = "0.10.5"
 ring = "0.17.14"
-rsa = { version = "0.9.8", features = ["sha2"] }
+rsa = "0.10.0"
 subtle = "2.6.1"
 zeroize = "1.9.0"
 

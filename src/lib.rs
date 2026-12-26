@@ -7,11 +7,11 @@ use pqcrypto_traits::kem::{
     Ciphertext as _, PublicKey as _, SecretKey as _, SharedSecret as _,
 };
 use pqcrypto_traits::sign::{DetachedSignature as _, PublicKey as _, SecretKey as _};
-use rand::{RngCore, rngs::OsRng};
+use rand::{Rng, rand_core::UnwrapErr, rngs::SysRng};
 use ring::{aead, hkdf, pbkdf2};
 use rsa::pkcs8::LineEnding;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
-use rsa::{Oaep, Pss, RsaPrivateKey, RsaPublicKey, sha2::Digest, sha2::Sha256};
+use rsa::{Oaep, Pss, PrivateKey, PublicKey, sha2::Digest, sha2::Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -55,7 +55,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 fn random_bytes<const LENGTH: usize>() -> [u8; LENGTH] {
     let mut bytes = [0u8; LENGTH];
-    OsRng.fill_bytes(&mut bytes);
+    UnwrapErr(SysRng).fill_bytes(&mut bytes);
     bytes
 }
 
@@ -228,8 +228,8 @@ impl SecurePbkdf2 {
 
 #[derive(Default)]
 pub struct SecureRSA {
-    private_key: Option<RsaPrivateKey>,
-    public_key: Option<RsaPublicKey>,
+    private_key: Option<PrivateKey>,
+    public_key: Option<PublicKey>,
 }
 
 impl SecureRSA {
@@ -239,7 +239,7 @@ impl SecureRSA {
 
     pub fn generate_keypair(&mut self) -> Result<(Zeroizing<String>, String)> {
         let private_key =
-            RsaPrivateKey::new(&mut OsRng, RSA_BITS).map_err(|_| Error::InvalidKey)?;
+            PrivateKey::new(&mut UnwrapErr(SysRng), RSA_BITS).map_err(|_| Error::InvalidKey)?;
         self.set_private(private_key);
         let private_pem = self.private_key()?.to_pkcs8_pem(LineEnding::LF);
         let public_pem = self.public_key()?.to_public_key_pem(LineEnding::LF);
@@ -249,30 +249,30 @@ impl SecureRSA {
         }
     }
 
-    fn set_private(&mut self, private_key: RsaPrivateKey) {
+    fn set_private(&mut self, private_key: PrivateKey) {
         self.public_key = Some(private_key.to_public_key());
         self.private_key = Some(private_key);
     }
 
     pub fn set_private_key(&mut self, private_key_pem: &str) -> Result<()> {
-        let private_key = RsaPrivateKey::from_pkcs8_pem(private_key_pem)
+        let private_key = PrivateKey::from_pkcs8_pem(private_key_pem)
             .map_err(|_| Error::InvalidKey)?;
         self.set_private(private_key);
         Ok(())
     }
 
     pub fn set_public_key(&mut self, public_key_pem: &str) -> Result<()> {
-        let public_key = RsaPublicKey::from_public_key_pem(public_key_pem)
+        let public_key = PublicKey::from_public_key_pem(public_key_pem)
             .map_err(|_| Error::InvalidKey)?;
         self.public_key = Some(public_key);
         Ok(())
     }
 
-    fn private_key(&self) -> Result<&RsaPrivateKey> {
+    fn private_key(&self) -> Result<&PrivateKey> {
         self.private_key.as_ref().ok_or(Error::MissingKey)
     }
 
-    fn public_key(&self) -> Result<&RsaPublicKey> {
+    fn public_key(&self) -> Result<&PublicKey> {
         self.public_key.as_ref().ok_or(Error::MissingKey)
     }
 
@@ -280,7 +280,7 @@ impl SecureRSA {
         let key_bytes = Zeroizing::new(random_bytes::<32>());
         let wrapped_key = self
             .public_key()?
-            .encrypt(&mut OsRng, Oaep::new::<Sha256>(), &*key_bytes)
+            .encrypt(&mut UnwrapErr(SysRng), Oaep::<Sha256>::new(), &*key_bytes)
             .map_err(|_| Error::Encryption)?;
         let sealed = seal(&aes_key(&*key_bytes), plaintext)?;
         let length = (wrapped_key.len() as u32).to_be_bytes();
@@ -294,7 +294,7 @@ impl SecureRSA {
             rest.split_at_checked(length).ok_or(Error::InvalidInput)?;
         let key_bytes = Zeroizing::new(
             self.private_key()?
-                .decrypt(Oaep::new::<Sha256>(), wrapped_key)
+                .decrypt(Oaep::<Sha256>::new(), wrapped_key)
                 .map_err(|_| Error::Decryption)?,
         );
         if key_bytes.len() != 32 {
@@ -306,7 +306,7 @@ impl SecureRSA {
     pub fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
         let digest = Sha256::digest(data);
         self.private_key()?
-            .sign_with_rng(&mut OsRng, Pss::new::<Sha256>(), &digest)
+            .sign_with_rng(&mut UnwrapErr(SysRng), Pss::<Sha256>::new(), &digest)
             .map_err(|_| Error::InvalidKey)
     }
 
@@ -314,7 +314,7 @@ impl SecureRSA {
         let digest = Sha256::digest(data);
         let verified =
             self.public_key()?
-                .verify(Pss::new::<Sha256>(), &digest, signature);
+                .verify(Pss::<Sha256>::new(), &digest, signature);
         Ok(verified.is_ok())
     }
 }
